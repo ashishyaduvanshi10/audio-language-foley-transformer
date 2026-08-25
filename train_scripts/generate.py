@@ -1,0 +1,45 @@
+import sys, os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import torch
+from encodec import EncodecModel
+from models.text_encoder import CLAPTextEncoder
+from models.transformer import FoleyTransformer
+
+DEVICE = "cpu"
+CHECKPOINT = "checkpoints/model_v0.1.pt"
+OUT_DIR = "demo/generated"
+MAX_LEN = 149
+
+os.makedirs(OUT_DIR, exist_ok=True)
+
+text_encoder = CLAPTextEncoder().to(DEVICE)
+model = FoleyTransformer().to(DEVICE)
+model.load_state_dict(torch.load(CHECKPOINT, map_location=DEVICE))
+model.eval()
+
+codec = EncodecModel.encodec_model_24khz()
+codec.set_target_bandwidth(6.0)
+codec.eval()
+
+def generate(prompt, out_name):
+    text_embed = text_encoder([prompt]).to(DEVICE)
+    tokens = torch.zeros(1, 1, dtype=torch.long)  # start token
+
+    with torch.no_grad():
+        for _ in range(MAX_LEN - 1):
+            logits = model(text_embed, tokens)
+            next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            tokens = torch.cat([tokens, next_token], dim=1)
+
+        codes = tokens.unsqueeze(0)  # [1, 1, seq_len]
+        wav = codec.decode([(codes, None)])
+
+    import soundfile as sf
+    sf.write(os.path.join(OUT_DIR, out_name), wav.squeeze().numpy(), 24000)
+    print(f"Saved: {out_name}")
+
+if __name__ == "__main__":
+    generate("footsteps on gravel", "test_footsteps.wav")
+    generate("rain on tin roof", "test_rain.wav")
+    generate("door slamming shut", "test_door.wav")
