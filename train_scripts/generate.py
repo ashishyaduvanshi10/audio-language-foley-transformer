@@ -50,6 +50,3 @@ def generate(prompt, out_name):
 if __name__ == "__main__":
     generate("footsteps on gravel", "test_footsteps.wav")
     generate("rain on tin roof", "test_rain.wav")
-    generate("door slamming shut", "test_door.wav")
-    generate("glass breaking", "test_glass.wav")
-    generate("wind blowing through trees", "test_wind.wav")
