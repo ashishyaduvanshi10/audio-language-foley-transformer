@@ -3,7 +3,7 @@ import torch.nn as nn
 
 class FoleyTransformer(nn.Module):
     def __init__(self, text_embed_dim=512, codebook_size=1024, num_codebooks=8,
-                 d_model=256, nhead=8, num_layers=4, max_seq_len=300):
+             d_model=256, nhead=8, num_layers=4, max_seq_len=300):
         super().__init__()
         self.d_model = d_model
         self.num_codebooks = num_codebooks
