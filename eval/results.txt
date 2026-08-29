@@ -1,0 +1,2 @@
+FAD (Our Model vs Real): 39.0104
+FAD (AudioLDM Baseline vs Real): 35.9356
