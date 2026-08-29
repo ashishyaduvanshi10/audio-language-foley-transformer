@@ -29,7 +29,8 @@ def generate(prompt, out_name):
     with torch.no_grad():
         for _ in range(MAX_LEN - 1):
             logits = model(text_embed, tokens)
-            next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+            probs = torch.softmax(logits[:, -1, :] / 0.9, dim=-1)
+            next_token = torch.multinomial(probs, num_samples=1)
             tokens = torch.cat([tokens, next_token], dim=1)
 
         codes = tokens.unsqueeze(0)  # [1, 1, seq_len]
