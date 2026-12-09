@@ -26,12 +26,17 @@ Inspected all source files, checkpoints, dataset archives, dependencies, and hos
    - `threads=6, attention_slicing=False, channels_last`: `25.09s`, `2.79 GB RSS`.
 3. **Zero-Overhead Integrity Checks (`foley/evaluator.py`)**:
    - Replaced runtime `1.23 GB` CLAP loading with fast NumPy/SciPy duration, RMS/peak dBFS, clipping, and silence checks, saving `~1.23 GB` RAM.
-4. **Duration & Scene Pipeline (`foley/prompt_processor.py`, `foley/segmenter.py`, `foley/mixer.py`)**:
+4. **Duration, Scene & Audio Quality Pipeline (`foley/config.py`, `foley/prompt_processor.py`, `foley/segmenter.py`, `foley/mixer.py`)**:
    - Supports `3s` minimum up to `10 minutes` (`600s`) and custom durations.
    - Uses single-pass native synthesis up to `15s` and `1.2s` equal-power cosine crossfading + non-adjacent segment stitching + stochastic event spacing for `30s–600s`.
-   - Applies `30 Hz` high-pass filtering, `-18 dBFS` RMS loudness normalization, soft-knee peak limiting, and `WAV`/`MP3` export.
-5. **Studio Dashboard Redesign (`foley/ui.py`, `demo/app.py`)**:
-   - Charcoal/navy studio UI with `Studio`, `History`, and `About` tabs, live status pill, character counter, duration selector (`3s`–`10m` + `Custom`), waveform playback, WAV/MP3 download, automatic 2–3 line scene descriptions, latest-3 quick playback, full history table, and duplicate-request lock.
+   - Preserves natural sound dynamics with DC offset removal, peak normalization (`0.90` max peak), and smooth cosine fade-in (`20 ms`) / fade-out (`50 ms`) without aggressive RMS pumping.
+   - Uses context-aware negative prompting (`VOCAL_SAFE_NEGATIVE_PROMPT` vs `DEFAULT_NEGATIVE_PROMPT`) so human laughter, vocal, and crowd prompts are not suppressed by speech/vocal negative terms.
+5. **Compact Purple Studio Dashboard & Persistent Spectrum Player (`foley/ui.py`, `demo/app.py`)**:
+   - Single-screen, zero-scroll dark-purple dashboard (`#120D24` / `#1A1336` / `#6C5CE7` / `#00E0C6`; verified `807x807` viewport fit at `1440x900`).
+   - Hides the cached `AudioLDM` engine and removes the unnecessary `Channels` selector from the UI while exposing `22` example presets, prompt input, duration selector (`3s`–`10m` + `Custom`), `WAV`/`MP3` format choice, `Download` button, and a 2–3 line automatic `Audio Description` below the player.
+   - Custom **Frequency-Reactive Spectrum Player** powered by `Web Audio API` (`AudioContext` + `AnalyserNode`) showing 16 live Low/Mid/High frequency bars alongside a central Play/Pause button, timeline scrubber, and volume slider.
+   - Maintains a persistent `new Audio()` and `AudioContext` instance updated via Gradio `watch("value", ...)` and attribute `MutationObserver` (`data-uid`, `data-audio-url`) so consecutive generations work cleanly in the same browser tab without page reload.
+   - Isolates Gradio generation progress onto `#gen-status` (`show_progress_on=[status_bar]`) so loading indicators never duplicate over `Audio Description`.
 
 ---
 
@@ -41,19 +46,19 @@ Inspected all source files, checkpoints, dataset archives, dependencies, and hos
 |---|---|---|
 | **Model Load** | Repeated / lazy block + 1.23 GB CLAP | `0.67s` once (background pre-warmed, cached) |
 | **5s Generation** | `29.6s` (15 steps DDIM) / `47.1s` | `21.45s` (18 steps DPMSolver + MP3 export + mastering) |
-| **15s Generation** | `104.1s` (20 steps DDIM) / `133s` (25 steps) | `83.22s` (18 steps DPMSolver + WAV export + mastering) |
+| **15s Generation** | `104.1s` (20 steps DDIM) / `133s` (25 steps) | `65.2s–66.5s` in live UI / `83.22s` (with full export) |
 | **30s / 1m / 5m** | Unsupported / multi-minute per layer | `167.53s` (30s) / `157.85s` (1m) / `152.78s` (5m) |
 | **Peak RSS Memory** | `~3.2+ GB` (with CLAP) | `2.05 – 2.21 GB` across all durations (`3s`–`300s`) |
 
 ---
 
 ## 4. Verification Results
-- Command: `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`
-- Result: **11 / 11 tests passed (`OK`, `599.279s`)** covering:
-  - Prompt validation, multilingual normalization, 4-layer rainy walk scene decomposition, automatic 2–3 line descriptions
-  - Equal-power crossfade smoothness, `30s–600s` stitched assembly, event extraction & timeline spacing, WAV/MP3 export
-  - Real `AudioLDM` end-to-end generation & file/integrity verification at `3s`, `5s`, `15s`, `30s`, `60s`, and `300s`
-  - History persistence (`6` records), duplicate-request lock (`RuntimeError`), duration bounds (`2s` / `601s`), and Gradio UI launch (`HTTP 200` on `127.0.0.1:7860`).
+- **Full Real AudioLDM Suite** (`.\.venv\Scripts\python.exe -m unittest discover -s tests -v`): **11 / 11 tests passed (`OK`, `599.279s`)** covering prompt validation, multilingual normalization, 4-layer rainy walk scene decomposition, vocal/laugh negative prompt selection, `3s–300s` real AudioLDM generation, `30s–600s` equal-power stitching, WAV/MP3 export, integrity checks, and duplicate-request lock.
+- **Post-UI-Fix Unit & Launch Verification** (`tests/test_foley_system.py` targeted unit + Gradio UI launch suite): **11 / 11 tests passed (`OK`, `1.090s`)**.
+- **Live Browser Consecutive Generation Test** (`http://127.0.0.1:7860`, headless Microsoft Edge `1440x900` via CDP without reloading):
+  - **Generation 1 (`dog barking`, `15s` WAV)**: Completed (`Ready · Generated 15.0s WAV in 65.2s`), player title `"Dog barking"`, Play unlocked (`disabled=false`).
+  - **Generation 2 (`rain falling`, `15s` WAV, same tab without reload)**: Completed (`Ready · Generated 15.0s WAV in 66.5s`), loaded new WAV cleanly (`title="Rain falling"`, `disabled=false`).
+  - **Viewport Fit**: `scrollHeight=807`, `innerHeight=807` (zero vertical scrolling).
 
 ---
 

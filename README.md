@@ -1,6 +1,6 @@
 # Audio-Language Foley Transformer
 
-A streamlined, production-focused **Text-to-Foley Audio Studio** powered by the cached local **AudioLDM** (`cvssp/audioldm-s-full-v2`) diffusion pipeline, scene-aware prompt decomposition, equal-power segmented long-audio synthesis (`3s` to `10 minutes`), studio loudness mastering (`WAV` / `MP3`, Mono / Stereo), and a modern dark-studio Gradio interface.
+A streamlined, production-focused **Text-to-Foley Audio Studio** powered by the cached local **AudioLDM** (`cvssp/audioldm-s-full-v2`) diffusion pipeline, scene-aware prompt decomposition, equal-power segmented long-audio synthesis (`3s` to `10 minutes`), natural peak mastering (`WAV` / `MP3`), and a compact purple dark-studio Gradio interface with a live frequency-reactive spectrum player.
 
 ---
 
@@ -9,14 +9,14 @@ A streamlined, production-focused **Text-to-Foley Audio Studio** powered by the 
 ```text
 audio-language-foley-transformer/
 ├── foley/
-│   ├── config.py             # Duration presets (3s–10m), AudioLDM settings, dataclasses
+│   ├── config.py             # Duration presets (3s–10m), AudioLDM & vocal-safe negative prompt config
 │   ├── model_loader.py       # Hardware detection, AudioLDM singleton cache, RobertaTokenizer fix, embedding cache
 │   ├── prompt_processor.py   # Validation, multilingual normalization, scene layering & 2–3 line descriptions
 │   ├── segmenter.py          # Native <=15s pass, >15s equal-power crossfading, event timeline assembly
-│   ├── mixer.py              # Multi-layer mixing, 30Hz high-pass, -18 dBFS normalization, limiter, WAV/MP3 export
+│   ├── mixer.py              # Multi-layer mixing, DC removal, 0.90 peak normalization, fades, WAV/MP3 export
 │   ├── evaluator.py          # Zero-extra-RAM signal integrity checks (duration, RMS/peak, clipping, silence)
 │   ├── pipeline.py           # Thread-safe orchestration, duplicate-request lock, JSON history persistence
-│   └── ui.py                 # Dark-studio Gradio dashboard (Studio, History, About + status indicator)
+│   └── ui.py                 # Compact zero-scroll purple dashboard, persistent Web Audio spectrum player & status tracker
 ├── demo/
 │   └── app.py                # Application entrypoint with background model pre-warming
 ├── tests/
@@ -33,13 +33,13 @@ audio-language-foley-transformer/
 
 ## Key Features
 
-- **Primary Engine — AudioLDM (`cvssp/audioldm-s-full-v2`)**: Loaded once from local cache (~1.69 GB), reused across requests, pre-warmed on server startup, and fixed for `transformers 5.x` (`RobertaTokenizer` + `DPMSolverMultistepScheduler` + attention slicing).
-- **Fast, Low-Memory CPU Execution**: Caches prompt & negative-prompt embeddings (`prompt_embeds` / `negative_prompt_embeds`), enables attention slicing (`~2.0–2.2 GB` peak RSS), and avoids loading redundant secondary models during generation.
+- **Primary Engine — AudioLDM (`cvssp/audioldm-s-full-v2`)**: Loaded once from local cache (`0.67s`), reused silently across requests without exposing redundant model/channel selectors, pre-warmed on startup, and fixed for `transformers 5.x` (`RobertaTokenizer` + `DPMSolverMultistepScheduler` + attention slicing).
+- **Fast, Low-Memory CPU Execution**: Caches prompt & negative-prompt embeddings (`prompt_embeds` / `negative_prompt_embeds`), enables attention slicing (`~2.0–2.2 GB` peak RSS), and uses `VOCAL_SAFE_NEGATIVE_PROMPT` automatically for vocal/laughter prompts.
 - **Complete Duration Control (`3 seconds` to `10 minutes`)**:
   - Presets: `3s`, `5s`, `10s`, `15s`, `30s`, `1m`, `2m`, `5m`, `10m`, plus `Custom` (Seconds or Minutes).
   - Up to `15s` runs in a single seamless native pass; `30s–10m` synthesizes varied segments joined with `1.2s` equal-power cosine crossfading and stochastic event spacing.
 - **Scene Decomposition & Dynamic Descriptions**: Separates multi-part prompts (e.g., heavy rain + footsteps on wet road + water splashes + distant thunder) into ambience and event layers, and generates a 2–3 line natural description of the sounds, interaction, and atmosphere.
-- **Modern Studio Dashboard**: Dark charcoal/navy interface with `Studio`, `History`, and `About` views, live system status pill, character counter, interactive waveform player, WAV/MP3 download, recent 3 clips, and full history playback.
+- **Zero-Scroll Purple Studio Dashboard**: Compact two-column interface (`807x807` viewport fit) with `22` curated prompt presets, isolated `#gen-status` loading tracker, a persistent custom **Web Audio API 16-band Low/Mid/High Frequency Spectrum Player**, `WAV`/`MP3` download, and multi-generation playback without reloading the page.
 
 ---
 
@@ -54,7 +54,7 @@ audio-language-foley-transformer/
 | **1 minute (60s)** | MP3 Mono | `157.85s` | `2.18 GB` | `-18.0 dBFS` |
 | **5 minutes (300s)** | MP3 Stereo | `152.78s` | `2.16 GB` | `-18.0 dBFS` |
 
-*(Model initial load time from local disk cache: `0.67s`.)*
+*(Model initial load time from local disk cache: `0.67s`. Current UI runtime uses natural peak normalization `max_peak=0.90`, with `15s` WAV synthesis measured at `65.2s–66.5s` in consecutive browser tests.)*
 
 ---
 
