@@ -1,0 +1,63 @@
+# Project Audit, Optimization & Verification Report
+
+## 1. Initial Project Audit
+Inspected all source files, checkpoints, dataset archives, dependencies, and host hardware (`12` CPU cores, `16.8 GB` RAM / `~2.5 GB` available, `CUDA: False`).
+
+### Findings Before Final Upgrade
+1. **Non-Functional / Limited Secondary Engines**:
+   - **Custom `FoleyTransformer` (`checkpoints/model_v0.1.pt`)**: `train_scripts/train.py` trained only on EnCodec codebook 0 (`tokens[0, 0, :150]`, ~2.0s) out of 8 RVQ codebooks without a dedicated `<BOS>` token, while inference decoded `[1, 1, 290]` (~3.87s), hitting untrained `pos_embed` positions `150..289` and producing metallic/glitch audio. Dataset (`data/metadata_tokens.csv`) had 172 noisy multi-event clips.
+   - **Uncached `AudioLDM 2` (`cvssp/audioldm2`)**: Required ~3.5 GB download and ~5+ GB free RAM, impractical on an ~8 GB RAM CPU machine.
+   - Both were removed from the UI model selector and active `foley/` generation pipeline (while preserving the historical research files in `models/`, `train_scripts/`, `data/`, and `eval/`).
+2. **`AudioLDM` (`cvssp/audioldm-s-full-v2`) Root-Cause Fixes & Bottlenecks**:
+   - **Tokenizer Bug**: In `transformers 5.15.1`, `AudioLDMPipeline` loaded `RobertaTokenizerFast`, corrupting BPE merges (`"A dog barking"` -> 11 broken tokens; `cos("dog barking", "glass shattering") = 0.6998`). Switching to slow `RobertaTokenizer` restored accurate prompt understanding (`0.0728`).
+   - **Slow Scheduler & Unnecessary Secondary Model RAM**: Original baseline used `DDIMScheduler` (25–30 steps) and later loaded a second `1.23 GB` `ClapModel` on every run (`~3.2+ GB` total RAM pressure).
+   - **Redundant Segment Splits**: Splitting `15s` into `2 x 8.1s` (`83.11s`) was slower than `1 x 15s` native generation (`79.30s`) due to repeated VAE/HiFi-GAN decode overhead.
+
+---
+
+## 2. Implemented Optimizations
+1. **Single Cached AudioLDM Engine (`foley/model_loader.py`)**:
+   - Loads `cvssp/audioldm-s-full-v2` once from local cache (`0.67s` load time), pre-warms in a background thread at startup, and keeps it resident in memory.
+   - Caches `prompt_embeds` and `negative_prompt_embeds` across segments and repeated prompts.
+   - Uses `DPMSolverMultistepScheduler`, `torch.inference_mode()`, `torch.set_num_threads(cpu_count)`, and `enable_attention_slicing()`.
+2. **Benchmark-Driven CPU Tuning (5.0s @ 18 steps)**:
+   - `threads=12, attention_slicing=True, contiguous_format`: **18.93s**, **2.00 GB RSS** (fastest & lowest memory).
+   - `threads=12, attention_slicing=False, contiguous_format`: `22.55s`, `2.06 GB RSS`.
+   - `threads=6, attention_slicing=False, channels_last`: `25.09s`, `2.79 GB RSS`.
+3. **Zero-Overhead Integrity Checks (`foley/evaluator.py`)**:
+   - Replaced runtime `1.23 GB` CLAP loading with fast NumPy/SciPy duration, RMS/peak dBFS, clipping, and silence checks, saving `~1.23 GB` RAM.
+4. **Duration & Scene Pipeline (`foley/prompt_processor.py`, `foley/segmenter.py`, `foley/mixer.py`)**:
+   - Supports `3s` minimum up to `10 minutes` (`600s`) and custom durations.
+   - Uses single-pass native synthesis up to `15s` and `1.2s` equal-power cosine crossfading + non-adjacent segment stitching + stochastic event spacing for `30s–600s`.
+   - Applies `30 Hz` high-pass filtering, `-18 dBFS` RMS loudness normalization, soft-knee peak limiting, and `WAV`/`MP3` export.
+5. **Studio Dashboard Redesign (`foley/ui.py`, `demo/app.py`)**:
+   - Charcoal/navy studio UI with `Studio`, `History`, and `About` tabs, live status pill, character counter, duration selector (`3s`–`10m` + `Custom`), waveform playback, WAV/MP3 download, automatic 2–3 line scene descriptions, latest-3 quick playback, full history table, and duplicate-request lock.
+
+---
+
+## 3. Speed & Memory Comparison
+
+| Metric / Duration | Previous Pipeline | Upgraded Studio Pipeline |
+|---|---|---|
+| **Model Load** | Repeated / lazy block + 1.23 GB CLAP | `0.67s` once (background pre-warmed, cached) |
+| **5s Generation** | `29.6s` (15 steps DDIM) / `47.1s` | `21.45s` (18 steps DPMSolver + MP3 export + mastering) |
+| **15s Generation** | `104.1s` (20 steps DDIM) / `133s` (25 steps) | `83.22s` (18 steps DPMSolver + WAV export + mastering) |
+| **30s / 1m / 5m** | Unsupported / multi-minute per layer | `167.53s` (30s) / `157.85s` (1m) / `152.78s` (5m) |
+| **Peak RSS Memory** | `~3.2+ GB` (with CLAP) | `2.05 – 2.21 GB` across all durations (`3s`–`300s`) |
+
+---
+
+## 4. Verification Results
+- Command: `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`
+- Result: **11 / 11 tests passed (`OK`, `599.279s`)** covering:
+  - Prompt validation, multilingual normalization, 4-layer rainy walk scene decomposition, automatic 2–3 line descriptions
+  - Equal-power crossfade smoothness, `30s–600s` stitched assembly, event extraction & timeline spacing, WAV/MP3 export
+  - Real `AudioLDM` end-to-end generation & file/integrity verification at `3s`, `5s`, `15s`, `30s`, `60s`, and `300s`
+  - History persistence (`6` records), duplicate-request lock (`RuntimeError`), duration bounds (`2s` / `601s`), and Gradio UI launch (`HTTP 200` on `127.0.0.1:7860`).
+
+---
+
+## 5. Remaining Limitations
+- **CPU Inference Latency**: Without an NVIDIA CUDA GPU (`CUDA: False`), 15s generation takes ~80–85s and 30s–5m takes ~2.5–2.8 min.
+- **Audio Bandwidth**: `cvssp/audioldm-s-full-v2` natively generates 16 kHz audio (`8 kHz` Nyquist limit).
+- **Long-Duration Segment Diversity**: Durations above 15s generate up to 3 unique `10.8s` diffusion segments on CPU (`6` on GPU) and stitch them with randomized trims, gain variations, and equal-power crossfades so memory stays near ~2.2 GB and CPU runtime stays bounded.

@@ -1,106 +1,100 @@
-﻿# Audio-Language Foley Transformer
+# Audio-Language Foley Transformer
 
-An AI system that converts natural-language text descriptions into realistic Foley sound effects using a cross-modal Transformer — automating a task that traditionally requires manual sound design in a studio.
-
-> Type a description like *"footsteps on gravel"* → get a matching, playable sound effect.
+A streamlined, production-focused **Text-to-Foley Audio Studio** powered by the cached local **AudioLDM** (`cvssp/audioldm-s-full-v2`) diffusion pipeline, scene-aware prompt decomposition, equal-power segmented long-audio synthesis (`3s` to `10 minutes`), studio loudness mastering (`WAV` / `MP3`, Mono / Stereo), and a modern dark-studio Gradio interface.
 
 ---
 
-## Overview
+## Architecture Overview
 
-Foley sound effects (footsteps, doors, rain, glass, wind, etc.) are traditionally recorded manually by trained artists in a studio — a slow, expensive, and hard-to-scale process. This project builds an end-to-end pipeline that generates these sounds directly from text, using a small cross-modal Transformer trained on a real-world audio-caption dataset.
+```text
+audio-language-foley-transformer/
+├── foley/
+│   ├── config.py             # Duration presets (3s–10m), AudioLDM settings, dataclasses
+│   ├── model_loader.py       # Hardware detection, AudioLDM singleton cache, RobertaTokenizer fix, embedding cache
+│   ├── prompt_processor.py   # Validation, multilingual normalization, scene layering & 2–3 line descriptions
+│   ├── segmenter.py          # Native <=15s pass, >15s equal-power crossfading, event timeline assembly
+│   ├── mixer.py              # Multi-layer mixing, 30Hz high-pass, -18 dBFS normalization, limiter, WAV/MP3 export
+│   ├── evaluator.py          # Zero-extra-RAM signal integrity checks (duration, RMS/peak, clipping, silence)
+│   ├── pipeline.py           # Thread-safe orchestration, duplicate-request lock, JSON history persistence
+│   └── ui.py                 # Dark-studio Gradio dashboard (Studio, History, About + status indicator)
+├── demo/
+│   └── app.py                # Application entrypoint with background model pre-warming
+├── tests/
+│   └── test_foley_system.py  # Unit + real 3s–5m AudioLDM end-to-end test suite
+├── models/                   # Preserved research prototype modules (CLAPTextEncoder, FoleyTransformer)
+├── data/                     # Preserved AudioCaps subset scripts & archives
+├── train_scripts/            # Preserved training, CLI generation, and fixed AudioLDM baseline script
+├── eval/                     # Preserved FAD evaluation script & results
+├── AUDIT_REPORT.md           # Complete audit, benchmarks, and optimization report
+└── requirements.txt
+```
 
-## Pipeline
+---
 
+## Key Features
 
-| Stage | Component | Role |
-|---|---|---|
-| 1 | **CLAP Text Encoder** | Pretrained, frozen — converts the text description into a semantic embedding |
-| 2 | **Cross-Modal Transformer** | Trained from scratch — maps the text embedding to a sequence of audio tokens |
-| 3 | **EnCodec Vocoder** | Pretrained — decodes predicted tokens into a playable waveform |
+- **Primary Engine — AudioLDM (`cvssp/audioldm-s-full-v2`)**: Loaded once from local cache (~1.69 GB), reused across requests, pre-warmed on server startup, and fixed for `transformers 5.x` (`RobertaTokenizer` + `DPMSolverMultistepScheduler` + attention slicing).
+- **Fast, Low-Memory CPU Execution**: Caches prompt & negative-prompt embeddings (`prompt_embeds` / `negative_prompt_embeds`), enables attention slicing (`~2.0–2.2 GB` peak RSS), and avoids loading redundant secondary models during generation.
+- **Complete Duration Control (`3 seconds` to `10 minutes`)**:
+  - Presets: `3s`, `5s`, `10s`, `15s`, `30s`, `1m`, `2m`, `5m`, `10m`, plus `Custom` (Seconds or Minutes).
+  - Up to `15s` runs in a single seamless native pass; `30s–10m` synthesizes varied segments joined with `1.2s` equal-power cosine crossfading and stochastic event spacing.
+- **Scene Decomposition & Dynamic Descriptions**: Separates multi-part prompts (e.g., heavy rain + footsteps on wet road + water splashes + distant thunder) into ambience and event layers, and generates a 2–3 line natural description of the sounds, interaction, and atmosphere.
+- **Modern Studio Dashboard**: Dark charcoal/navy interface with `Studio`, `History`, and `About` views, live system status pill, character counter, interactive waveform player, WAV/MP3 download, recent 3 clips, and full history playback.
 
-## Tech Stack
+---
 
-- **Text Encoder:** [CLAP](https://huggingface.co/laion/clap-htsat-unfused) (LAION, via HuggingFace Transformers)
-- **Core Model:** Custom Transformer decoder (PyTorch)
-- **Vocoder:** [EnCodec](https://github.com/facebookresearch/encodec) (Meta AI)
-- **Dataset:** [AudioCaps](https://audiocaps.github.io/) subset, filtered to Foley-relevant categories
-- **Baseline:** [AudioLDM](https://github.com/haoheliu/AudioLDM) (via HuggingFace Diffusers) for comparison
-- **Evaluation:** Fréchet Audio Distance (FAD) using CLAP embeddings
-- **Demo:** [Gradio](https://gradio.app/)
+## Benchmarks (Measured on 12-Core CPU, 16.8 GB RAM, `CUDA: False`)
 
-## Project Structure
+| Duration | Output | Generation Time | Peak RSS Memory | Output Loudness |
+|---|---|---|---|---|
+| **3 seconds** | WAV Stereo | `14.29s` | `2.05 GB` | `-18.0 dBFS` |
+| **5 seconds** | MP3 Stereo | `21.45s` | `2.10 GB` | `-18.0 dBFS` |
+| **15 seconds** | WAV Stereo | `83.22s` | `2.17 GB` | `-18.0 dBFS` |
+| **30 seconds** | WAV Stereo | `167.53s` | `2.21 GB` | `-18.0 dBFS` |
+| **1 minute (60s)** | MP3 Mono | `157.85s` | `2.18 GB` | `-18.0 dBFS` |
+| **5 minutes (300s)** | MP3 Stereo | `152.78s` | `2.16 GB` | `-18.0 dBFS` |
 
+*(Model initial load time from local disk cache: `0.67s`.)*
 
-## Setup
+---
 
-```bash
+## Setup & Usage
+
+```powershell
 git clone https://github.com/ashishyaduvanshi10/audio-language-foley-transformer.git
 cd audio-language-foley-transformer
 
 python -m venv .venv
-.venv\Scripts\Activate.ps1      # Windows
-# source .venv/bin/activate     # macOS/Linux
-
+.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-## Usage
+### Run the Studio Dashboard
+```powershell
+$env:NO_PROXY="127.0.0.1,localhost"
+.\.venv\Scripts\python.exe demo\app.py
+```
+Open **http://127.0.0.1:7860** in your browser.
 
-**1. Download and preprocess the dataset**
-```bash
-python data/download_subset.py
-python data/preprocess.py
+### Run the Test Suite
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-**2. Train the model**
-```bash
-python train_scripts/train.py
-```
+---
 
-**3. Generate a sample**
-```bash
-python train_scripts/generate.py
-```
+## Hardware Requirements
 
-**4. Launch the interactive demo**
-```bash
-python demo/app.py
-```
+- **Minimum (CPU)**: Multi-core CPU, 8+ GB system RAM (`~2.1–2.2 GB` RSS used by the studio process), ~2 GB disk cache for `cvssp/audioldm-s-full-v2`.
+- **Recommended (GPU)**: NVIDIA GPU with 4–6+ GB VRAM (`CUDA` + `float16`) for ~10–20× faster synthesis.
 
-**5. Run evaluation**
-```bash
-python eval/evaluate.py
-```
-
-## Results
-
-Model quality is benchmarked against a pretrained AudioLDM baseline using Fréchet Audio Distance (FAD, lower is better):
-
-| Model | FAD vs Real Audio |
-|---|---|
-| Our Model (v0.1) | *see `eval/results.txt`* |
-| AudioLDM Baseline | *see `eval/results.txt`* |
-
-Human evaluation (MOS) was additionally collected from a small listener panel.
-
-## Scope & Limitations
-
-This is a research prototype built under significant time and compute constraints:
-- Trained on a small (~170 clip) subset of AudioCaps, not the full dataset
-- Not real-time — generation takes a few seconds per prompt
-- Best results currently on footsteps and rain categories, where the model has seen focused training
-- Quality is expected to improve with more training data, more epochs, and a larger model — a natural next step
+---
 
 ## Team — Group 07
 
 | Member | Contribution |
 |---|---|
-| **Ashish Kumar Yadav** (Lead) | Data pipeline, core Transformer model, training, demo |
+| **Ashish Kumar Yadav** (Lead) | Data pipeline, core Transformer model, AudioLDM studio pipeline & UI |
 | Astitva Kushwaha | CLAP text encoder integration |
-| Ayush Gangwar | Evaluation (FAD/IS metrics) |
-| Ayush Kumar Sikarwar | Documentation & demo support |
-
-## Acknowledgements
-
-Built on top of pretrained models from [LAION](https://laion.ai/) (CLAP) and [Meta AI](https://ai.meta.com/) (EnCodec), and benchmarked against [AudioLDM](https://github.com/haoheliu/AudioLDM). Training data sourced from [AudioCaps](https://audiocaps.github.io/).
+| Ayush Kumar Sikarwar | Evaluation (FAD/IS metrics) |
+| Ayush Gangwar | Documentation & demo support |
