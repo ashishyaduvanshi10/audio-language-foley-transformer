@@ -36,6 +36,24 @@ DEFAULT_NEGATIVE_PROMPT = (
     "harsh distortion, utensils clanking, low quality, muffled"
 )
 
+VOCAL_SAFE_NEGATIVE_PROMPT = (
+    "music, radio, static, white noise, hiss, harsh distortion, "
+    "metallic buzzing, low quality, muffled"
+)
+
+
+def select_negative_prompt(prompt: str) -> str:
+    """Avoids suppressing human vocalizations when the user requests laugh/voice/crowd sounds."""
+    lower = (prompt or "").lower()
+    vocal_terms = (
+        "laugh", "laughing", "laughter", "giggle", "chuckle", "scream", "yell",
+        "cry", "crying", "cough", "sneeze", "whisper", "voice", "ghost", "monster",
+        "crowd", "cheering", "applause", "baby", "child", "sing", "singing",
+    )
+    if any(term in lower for term in vocal_terms):
+        return VOCAL_SAFE_NEGATIVE_PROMPT
+    return DEFAULT_NEGATIVE_PROMPT
+
 
 @dataclass
 class AudioLayer:

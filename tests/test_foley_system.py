@@ -14,7 +14,7 @@ import httpx
 import numpy as np
 import soundfile as sf
 
-from foley.config import GenerationRequest
+from foley.config import GenerationRequest, select_negative_prompt
 from foley.evaluator import check_audio_integrity
 from foley.mixer import export_audio, mix_layers
 from foley.pipeline import FoleyPipeline
@@ -62,6 +62,21 @@ class TestPromptAndDescription(unittest.TestCase):
         res = self.processor.analyze("A dog barking repeatedly and loudly")
         self.assertEqual(len(res.layers), 1)
         self.assertTrue(len(res.description) > 30)
+
+    def test_vocal_laugh_negative_prompt_and_refinement(self) -> None:
+        neg_laugh = select_negative_prompt("human laughing")
+        self.assertNotIn("human speech", neg_laugh)
+        neg_ghost = select_negative_prompt("ghost laughing")
+        self.assertNotIn("human speech", neg_ghost)
+        neg_glass = select_negative_prompt("glass breaking")
+        self.assertIn("human speech", neg_glass)
+
+        res_laugh = self.processor.analyze("human laugh")
+        self.assertIn("laughing", res_laugh.layers[0].prompt.lower())
+        self.assertEqual(res_laugh.layers[0].role, "single")
+        self.assertNotIn("continuous a person", res_laugh.description.lower())
+        res_ghost = self.processor.analyze("ghost laughing")
+        self.assertIn("laughing", res_ghost.layers[0].prompt.lower())
 
 
 class TestDurationStitchingAndExport(unittest.TestCase):

@@ -12,7 +12,7 @@ import torch
 from diffusers import AudioLDMPipeline, DPMSolverMultistepScheduler
 from transformers import RobertaTokenizer
 
-from foley.config import AUDIOLDM_MODEL_ID, DEFAULT_NEGATIVE_PROMPT
+from foley.config import AUDIOLDM_MODEL_ID, select_negative_prompt
 
 
 @dataclass(frozen=True)
@@ -63,7 +63,7 @@ class AudioLDMManager:
         self._lock = threading.Lock()
         self._pipe: AudioLDMPipeline | None = None
         self._load_time_s: float | None = None
-        self._neg_embed: torch.Tensor | None = None
+        self._neg_embed_cache: dict[str, torch.Tensor] = {}
         self._prompt_embed_cache: dict[str, torch.Tensor] = {}
         self.hardware = detect_hardware()
 
@@ -118,13 +118,13 @@ class AudioLDMManager:
             return self._pipe
 
     def encode_prompt_pair(self, prompt: str) -> tuple[torch.Tensor, torch.Tensor]:
-        """Caches CLAP embeddings for repeated segments and the fixed negative prompt."""
+        """Caches CLAP embeddings for repeated segments and context-aware negative prompts."""
         pipe = self.get_pipeline()
+        neg_prompt = select_negative_prompt(prompt)
         with torch.inference_mode():
-            if self._neg_embed is None:
-                # _encode_prompt with do_classifier_free_guidance=False returns [1, 512]
-                self._neg_embed = pipe._encode_prompt(
-                    DEFAULT_NEGATIVE_PROMPT,
+            if neg_prompt not in self._neg_embed_cache:
+                self._neg_embed_cache[neg_prompt] = pipe._encode_prompt(
+                    neg_prompt,
                     self.hardware.device,
                     1,
                     False,
@@ -142,7 +142,7 @@ class AudioLDMManager:
                     None,
                 )
 
-            return self._prompt_embed_cache[prompt], self._neg_embed
+            return self._prompt_embed_cache[prompt], self._neg_embed_cache[neg_prompt]
 
     def preload_async(self) -> None:
         """Pre-warms the model in a background thread so the UI starts immediately."""

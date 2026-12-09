@@ -111,6 +111,7 @@ OCCASIONAL_EVENT_KEYWORDS = (
     "thunder", "lightning", "splash", "splashes", "puddle", "door", "slam", "creak",
     "knock", "glass", "shatter", "breaking", "bark", "barking", "howl", "bell",
     "horn", "siren", "bird", "chirp", "crash", "gunshot", "explosion", "bang", "drop",
+    "laugh", "laughing", "laughter", "giggle", "chuckle", "scream", "applause", "cheering",
 )
 
 CLAUSE_SPLIT_PATTERN = re.compile(
@@ -244,17 +245,23 @@ class PromptProcessor:
 
     def _classify_clause(self, clause: str) -> str:
         lower = clause.lower()
-        if any(k in lower for k in PERIODIC_EVENT_KEYWORDS):
+        if any(re.search(rf"\b{re.escape(k)}\b", lower) for k in PERIODIC_EVENT_KEYWORDS):
             return "periodic_event"
-        if any(k in lower for k in AMBIENCE_KEYWORDS):
+        if any(re.search(rf"\b{re.escape(k)}\b", lower) for k in AMBIENCE_KEYWORDS):
             return "ambience"
-        if any(k in lower for k in OCCASIONAL_EVENT_KEYWORDS):
+        if any(re.search(rf"\b{re.escape(k)}\b", lower) for k in OCCASIONAL_EVENT_KEYWORDS):
             return "occasional_event"
         return "single"
 
     def _refine_layer_prompt(self, clause: str, role: str, context_hints: list[str]) -> str:
         text = clause.strip(" .")
         lower = text.lower()
+        if "ghost" in lower and any(w in lower for w in ("laugh", "laughing", "laughter")):
+            return "A creepy eerie person laughing loudly with echo"
+        if any(w in lower for w in ("human laugh", "person laugh", "man laugh", "woman laugh")) or lower in (
+            "laugh", "laughing", "laughter"
+        ):
+            return "A person laughing out loud naturally, clear human laughter"
         if role == "ambience":
             if "rain" in lower and "falling" not in lower:
                 return f"{text} falling steadily"
@@ -313,10 +320,11 @@ class PromptProcessor:
 
         if not allow_scene_layering or len(meaningful_clauses) <= 1:
             role = self._classify_clause(normalized)
+            refined = self._refine_layer_prompt(normalized, role, [])
             gain_db, min_i, max_i = self._compute_gain_and_timing(normalized, role)
             layer = AudioLayer(
                 name="Primary Layer",
-                prompt=normalized,
+                prompt=refined,
                 role="single" if role != "ambience" else "ambience",
                 gain_db=0.0,
                 min_interval_s=min_i,
