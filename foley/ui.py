@@ -87,9 +87,9 @@ def _on_duration_change(preset_label: str, custom_val: float | None, custom_unit
             "uses multi-segment stitching and may take ~1.5–3 minutes.</div>"
         )
     return (
-        gr.update(visible=is_custom),
-        gr.update(visible=is_custom),
-        gr.update(value=warn_html, visible=bool(warn_html)),
+        gr.update(visible=True if is_custom else "hidden"),
+        gr.update(visible=True if is_custom else "hidden"),
+        gr.update(value=warn_html, visible=True if warn_html else "hidden"),
     )
 
 
@@ -125,6 +125,7 @@ def handle_generate(
         raise gr.Error("Another generation is already in progress. Please wait for it to finish.")
 
     t0 = time.time()
+    print(f"[Foley] Request received: duration={target_duration}s format={output_format} channels={channels_label}", flush=True)
 
     def _on_progress(frac: float | None, stage: str) -> None:
         elapsed = time.time() - t0
@@ -260,17 +261,17 @@ def build_demo() -> gr.Blocks:
                         maximum=600,
                         precision=0,
                         label="Value",
-                        visible=False,
+                        visible="hidden",
                         scale=1,
                     )
                     custom_unit = gr.Dropdown(
                         choices=["Seconds", "Minutes"],
                         value="Seconds",
                         label="Unit",
-                        visible=False,
+                        visible="hidden",
                         scale=1,
                     )
-                hw_warning = gr.HTML("", visible=False)
+                hw_warning = gr.HTML("", visible="hidden")
 
                 with gr.Row():
                     output_format = gr.Radio(
@@ -302,7 +303,7 @@ def build_demo() -> gr.Blocks:
                 )
                 download_btn = gr.DownloadButton(
                     label="Download Generated Audio",
-                    visible=False,
+                    visible="hidden",
                     variant="secondary",
                 )
                 desc_out = gr.Textbox(
@@ -346,13 +347,14 @@ def build_demo() -> gr.Blocks:
             inputs=gen_inputs,
             outputs=gen_outputs,
             show_progress_on=[audio_out],
+            concurrency_limit=1,
         )
         prompt_input.submit(
             fn=handle_generate,
             inputs=gen_inputs,
             outputs=gen_outputs,
             show_progress_on=[audio_out],
+            concurrency_limit=1,
         )
 
-    demo.queue(default_concurrency_limit=1)
     return demo
