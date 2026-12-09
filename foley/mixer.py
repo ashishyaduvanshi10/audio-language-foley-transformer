@@ -59,34 +59,16 @@ def soft_limit_and_normalize(
     audio: np.ndarray,
     sample_rate: int,
     target_rms_dbfs: float = -18.0,
-    max_peak: float = 0.92,
+    max_peak: float = 0.90,
 ) -> np.ndarray:
-    """Loudness-aware normalization with transparent soft limiting to prevent clipping."""
+    """Natural peak normalization with DC removal and smooth fades (no aggressive RMS pumping)."""
     out = np.asarray(audio, dtype=np.float32)
     if out.size == 0:
         return out
 
     out = out - np.mean(out, axis=0, keepdims=True)
-    out = apply_highpass(out, sample_rate)
-
-    rms = float(np.sqrt(np.mean(out ** 2)))
-    if rms > 1e-6:
-        target_rms = db_to_linear(target_rms_dbfs)
-        gain = min(target_rms / rms, 12.0)  # Cap excessive boost on quiet ambient clips
-        out = out * gain
-
-    # Soft knee limiter above 0.80 so transients stay punchy without harsh clipping
-    threshold = 0.80
-    abs_val = np.abs(out)
-    over = abs_val > threshold
-    if np.any(over):
-        sign = np.sign(out[over])
-        excess = abs_val[over] - threshold
-        headroom = max_peak - threshold
-        out[over] = sign * (threshold + headroom * np.tanh(excess / headroom))
-
     peak = float(np.max(np.abs(out)))
-    if peak > max_peak:
+    if peak > 1e-6:
         out = out / peak * max_peak
 
     return apply_fade(out, sample_rate)
