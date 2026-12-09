@@ -204,7 +204,6 @@ def _render_player_html(
           <input type="range" class="fp-vol" min="0" max="1" step="0.02" value="0.9" />
         </div>
       </div>
-      <audio class="fp-audio" preload="auto" src="{html.escape(file_url)}"></audio>
     </div>
     """
 
@@ -214,7 +213,17 @@ PLAYER_JS_ON_LOAD = """
   if (element.__foleyBound) return;
   element.__foleyBound = true;
 
+  // Single persistent Audio + Web Audio Analyser across all generations in this tab
+  const audio = new Audio();
+  audio.preload = "auto";
+  audio.volume = 0.9;
+
+  let ctx = null;
+  let analyser = null;
+  let freqData = null;
+  let rafId = null;
   let activeCleanup = null;
+  let lastUid = "";
 
   function fmt(sec) {
     if (!isFinite(sec) || sec < 0) return "00:00";
@@ -224,15 +233,41 @@ PLAYER_JS_ON_LOAD = """
     return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
   }
 
-  function setupPlayer() {
+  function ensureAnalyser() {
+    if (analyser) {
+      if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+      return;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      ctx = new AudioCtx();
+      const src = ctx.createMediaElementSource(audio);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.72;
+      src.connect(analyser);
+      analyser.connect(ctx.destination);
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+    } catch (e) {
+      analyser = null;
+    }
+  }
+
+  function bindCurrentDOM() {
     if (activeCleanup) {
       activeCleanup();
       activeCleanup = null;
     }
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    audio.pause();
+
     const root = element.querySelector("#foley-player-root");
     if (!root) return;
-    const url = root.getAttribute("data-audio-url");
-    const audio = root.querySelector(".fp-audio");
+    const url = root.getAttribute("data-audio-url") || "";
     const playBtn = root.querySelector(".fp-play-btn");
     const iconPlay = root.querySelector(".icon-play");
     const iconPause = root.querySelector(".icon-pause");
@@ -242,12 +277,14 @@ PLAYER_JS_ON_LOAD = """
     const durEl = root.querySelector(".fp-dur");
     const allBars = Array.from(root.querySelectorAll(".fbar"));
 
-    if (!url || !audio || !playBtn) return;
+    if (!url || !playBtn) {
+      audio.removeAttribute("src");
+      return;
+    }
 
-    let ctx = null;
-    let analyser = null;
-    let freqData = null;
-    let rafId = null;
+    audio.src = url;
+    audio.load();
+    audio.volume = parseFloat(vol?.value || "0.9");
 
     function resetBars() {
       allBars.forEach((bar) => {
@@ -256,25 +293,12 @@ PLAYER_JS_ON_LOAD = """
       });
     }
 
-    function ensureAnalyser() {
-      if (analyser) {
-        if (ctx && ctx.state === "suspended") ctx.resume();
-        return;
+    function setPlayingUI(playing) {
+      if (iconPlay && iconPause) {
+        iconPlay.style.display = playing ? "none" : "block";
+        iconPause.style.display = playing ? "block" : "none";
       }
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      try {
-        ctx = new AudioCtx();
-        const src = ctx.createMediaElementSource(audio);
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.72;
-        src.connect(analyser);
-        analyser.connect(ctx.destination);
-        freqData = new Uint8Array(analyser.frequencyBinCount);
-      } catch (e) {
-        analyser = null;
-      }
+      root.classList.toggle("is-playing", playing);
     }
 
     function animate() {
@@ -287,7 +311,6 @@ PLAYER_JS_ON_LOAD = """
         const bins = freqData.length;
         allBars.forEach((bar) => {
           const band = parseInt(bar.getAttribute("data-band") || "0", 10);
-          // Map band 0..15 from low frequencies to high frequencies
           const idx = Math.min(bins - 1, Math.floor((band / 16) * (bins * 0.75)));
           const val = freqData[idx] || 0;
           const h = Math.max(12, Math.min(98, Math.round(12 + (val / 255) * 86)));
@@ -295,14 +318,6 @@ PLAYER_JS_ON_LOAD = """
         });
       }
       rafId = requestAnimationFrame(animate);
-    }
-
-    function setPlayingUI(playing) {
-      if (iconPlay && iconPause) {
-        iconPlay.style.display = playing ? "none" : "block";
-        iconPause.style.display = playing ? "block" : "none";
-      }
-      root.classList.toggle("is-playing", playing);
     }
 
     const onPlayClick = async () => {
@@ -321,72 +336,78 @@ PLAYER_JS_ON_LOAD = """
     };
 
     const onLoadedMeta = () => {
-      if (isFinite(audio.duration) && audio.duration > 0) {
+      if (isFinite(audio.duration) && audio.duration > 0 && durEl && seek) {
         durEl.textContent = fmt(audio.duration);
         seek.max = audio.duration;
       }
     };
 
     const onTimeUpdate = () => {
-      if (isFinite(audio.duration) && audio.duration > 0) {
+      if (isFinite(audio.duration) && audio.duration > 0 && seek) {
         seek.max = audio.duration;
         seek.value = audio.currentTime;
-        const pct = (audio.currentTime / audio.duration) * 100;
-        seek.style.setProperty("--seek-pct", pct + "%");
       }
-      currEl.textContent = fmt(audio.currentTime);
+      if (currEl) currEl.textContent = fmt(audio.currentTime);
     };
 
     const onEnded = () => {
       setPlayingUI(false);
       resetBars();
-      seek.value = 0;
-      seek.style.setProperty("--seek-pct", "0%");
-      currEl.textContent = "00:00";
+      if (seek) seek.value = 0;
+      if (currEl) currEl.textContent = "00:00";
     };
 
     const onSeek = () => {
-      audio.currentTime = parseFloat(seek.value || "0");
+      if (seek) audio.currentTime = parseFloat(seek.value || "0");
     };
 
     const onVol = () => {
-      audio.volume = parseFloat(vol.value || "0.9");
+      if (vol) audio.volume = parseFloat(vol.value || "0.9");
     };
 
-    audio.volume = parseFloat(vol.value || "0.9");
+    setPlayingUI(false);
+    resetBars();
+    if (seek) seek.value = 0;
+    if (currEl) currEl.textContent = "00:00";
+
     playBtn.addEventListener("click", onPlayClick);
     audio.addEventListener("loadedmetadata", onLoadedMeta);
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("ended", onEnded);
-    seek.addEventListener("input", onSeek);
-    vol.addEventListener("input", onVol);
+    if (seek) seek.addEventListener("input", onSeek);
+    if (vol) vol.addEventListener("input", onVol);
 
     activeCleanup = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      audio.pause();
       playBtn.removeEventListener("click", onPlayClick);
       audio.removeEventListener("loadedmetadata", onLoadedMeta);
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("ended", onEnded);
-      seek.removeEventListener("input", onSeek);
-      vol.removeEventListener("input", onVol);
-      if (ctx) {
-        ctx.close().catch(() => {});
-      }
+      if (seek) seek.removeEventListener("input", onSeek);
+      if (vol) vol.removeEventListener("input", onVol);
     };
   }
 
-  let lastUid = "";
-  const observer = new MutationObserver(() => {
+  function syncIfChanged() {
     const root = element.querySelector("#foley-player-root");
     const uid = root ? (root.getAttribute("data-uid") || "") : "";
     if (uid !== lastUid) {
       lastUid = uid;
-      setupPlayer();
+      bindCurrentDOM();
     }
+  }
+
+  if (typeof watch === "function") {
+    watch("value", () => queueMicrotask(syncIfChanged));
+  }
+
+  const observer = new MutationObserver(() => syncIfChanged());
+  observer.observe(element, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-uid", "data-audio-url"],
   });
-  observer.observe(element, { childList: true, subtree: true });
-  setupPlayer();
+  syncIfChanged();
 })();
 """
 
@@ -470,7 +491,8 @@ def handle_generate(
         label=f"Download {result.output_format}",
         visible=True,
     )
-    return player_markup, dl_update, result.description
+    status_msg = f"Ready · Generated {result.duration_s:.1f}s {result.output_format} in {result.elapsed_s:.1f}s"
+    return status_msg, player_markup, dl_update, result.description
 
 
 THEME = gr.themes.Base(
@@ -609,6 +631,20 @@ footer { display: none !important; }
     font-weight: 600 !important;
 }
 
+#gen-status {
+    min-height: 26px !important;
+    padding: 0.15rem 0.55rem !important;
+    border-radius: 8px !important;
+    background: #1B1438 !important;
+    border: 1px solid #31275A !important;
+}
+#gen-status p {
+    margin: 0 !important;
+    font-size: 0.78rem !important;
+    color: #A5F3FC !important;
+    line-height: 1.35 !important;
+}
+
 ul.options { background: #1F1740 !important; border: 1px solid #3A3068 !important; }
 ul.options li.item { color: #EDE9F7 !important; }
 ul.options li.item:hover { background: #2E2359 !important; }
@@ -686,10 +722,14 @@ def build_demo() -> gr.Blocks:
                     '<div class="panel-sub">Frequency-reactive spectrum player, download &amp; description</div></div>'
                     "</div>"
                 )
+                status_bar = gr.Markdown(
+                    value="Ready to generate audio.",
+                    elem_id="gen-status",
+                )
                 player_html = gr.HTML(
                     value=_render_player_html(None),
                     js_on_load=PLAYER_JS_ON_LOAD,
-                    min_height=195,
+                    min_height=190,
                 )
                 download_btn = gr.DownloadButton(
                     label="Download WAV",
@@ -728,20 +768,20 @@ def build_demo() -> gr.Blocks:
             custom_unit,
             output_format,
         ]
-        gen_outputs = [player_html, download_btn, desc_out]
+        gen_outputs = [status_bar, player_html, download_btn, desc_out]
 
         generate_btn.click(
             fn=handle_generate,
             inputs=gen_inputs,
             outputs=gen_outputs,
-            show_progress_on=[player_html],
+            show_progress_on=[status_bar],
             concurrency_limit=1,
         )
         prompt_input.submit(
             fn=handle_generate,
             inputs=gen_inputs,
             outputs=gen_outputs,
-            show_progress_on=[player_html],
+            show_progress_on=[status_bar],
             concurrency_limit=1,
         )
 
