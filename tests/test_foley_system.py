@@ -25,7 +25,16 @@ from foley.segmenter import (
     equal_power_crossfade,
     extract_isolated_events,
 )
-from foley.ui import CSS, THEME, _on_duration_change, build_demo, handle_generate
+from foley.ui import (
+    CSS,
+    OUTPUT_DIR,
+    THEME,
+    _compute_frequency_profile,
+    _on_duration_change,
+    _render_player_html,
+    build_demo,
+    handle_generate,
+)
 
 
 class TestPromptAndDescription(unittest.TestCase):
@@ -190,17 +199,34 @@ class TestEndToEndRealAudioLDMAndDashboard(unittest.TestCase):
         self.assertTrue(vis_custom["visible"])
         self.assertTrue(vis_unit["visible"])
 
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = os.path.join(tmp, "tone.wav")
+            t = np.linspace(0.0, 1.0, 16000, dtype=np.float32)
+            sf.write(fp, (0.4 * np.sin(2 * np.pi * 150 * t) * 32767).astype(np.int16), 16000)
+            bars, pcts, char = _compute_frequency_profile(fp)
+            self.assertEqual(len(bars), 16)
+            self.assertGreater(pcts["low"], 70)
+            self.assertIn("Low-Frequency", char)
+            markup = _render_player_html(fp, 1.0, "Low tone")
+            self.assertIn("data-audio-url=", markup)
+
         with self.assertRaises(gr.Error):
-            handle_generate("   ", "15 seconds", 15, "Seconds", "WAV", "Stereo")
+            handle_generate("   ", "15 seconds", 15, "Seconds", "WAV")
         with self.assertRaises(gr.Error):
-            handle_generate("rain", "Custom", 1, "Seconds", "WAV", "Stereo")
+            handle_generate("rain", "Custom", 1, "Seconds", "WAV")
 
         demo = build_demo()
         old_no_proxy = os.environ.get("NO_PROXY")
         os.environ["NO_PROXY"] = "127.0.0.1,localhost"
         os.environ["no_proxy"] = "127.0.0.1,localhost"
         try:
-            demo.launch(theme=THEME, css=CSS, prevent_thread_lock=True, quiet=True)
+            demo.launch(
+                theme=THEME,
+                css=CSS,
+                allowed_paths=[OUTPUT_DIR],
+                prevent_thread_lock=True,
+                quiet=True,
+            )
             r = httpx.get("http://127.0.0.1:7860/", timeout=10.0)
             self.assertEqual(r.status_code, 200)
         finally:
